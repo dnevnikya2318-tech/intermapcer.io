@@ -271,10 +271,14 @@ async function showMap(filePath) {
             method: 'GET',
             headers: { 
                 'Content-Type': 'application/json',
+                'Authorization': `Bearer ${token}`,
                 'bypass-tunnel-reminder': 'true',
                 'tuna-skip-browser-warning': 'true'
             }
         });
+        if (!response.ok) {
+            throw new Error(`Failed to load landmarks: ${response.status}`);
+        }
         const data = await response.json();
         data.forEach(async element => {
             const point = new Point(
@@ -301,12 +305,16 @@ async function showTitle() {
         method: 'GET',
         headers: { 
             'Content-Type': 'application/json', 
+            'Authorization': `Bearer ${token}`,
             'bypass-tunnel-reminder': 'true',
             'tuna-skip-browser-warning': 'true'
         }
     });
     const mapTitleInput = document.getElementById('mapTitleInput');
     const mapTitleForm = document.getElementById('mapTitleForm');
+    if (!response.ok) {
+        throw new Error(`Failed to load map: ${response.status}`);
+    }
     map = await response.json();
 
     mapTitleInput.style.visibility = 'visible';
@@ -320,6 +328,7 @@ async function showTitle() {
                 method: 'GET',
                 headers: { 
                     'Content-Type': 'application/json', 
+                    'Authorization': `Bearer ${token}`,
                     'bypass-tunnel-reminder': 'true',
                     'tuna-skip-browser-warning': 'true'
                 }
@@ -364,6 +373,7 @@ async function showTitle() {
                     method: 'GET',
                     headers: { 
                         'Content-Type': 'application/json', 
+                        'Authorization': `Bearer ${token}`,
                         'bypass-tunnel-reminder': 'true',
                         'tuna-skip-browser-warning': 'true'
                      }
@@ -390,6 +400,7 @@ async function showTitle() {
                     method: 'GET',
                     headers: { 
                         'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${token}`,
                         'bypass-tunnel-reminder': 'true',
                         'tuna-skip-browser-warning': 'true'
                      }
@@ -644,6 +655,7 @@ async function loadMapsList(userId) {
         method: 'GET',
         headers: { 
             'Content-Type': 'application/json',
+            'Authorization': `Bearer ${token}`,
             'bypass-tunnel-reminder': 'true',
             'tuna-skip-browser-warning': 'true'
          }
@@ -702,9 +714,14 @@ async function uploadMap(file) {
             currMapId = await response.json();
         } catch (error) {
             console.error(error);
+            return;
         }
         await showMap(s3BaseUrl + s3Data.imageName);
-        await showTitle();
+        try {
+            await showTitle();
+        } catch (error) {
+            console.error('Failed to load the new map details:', error);
+        }
     }
 }
 
@@ -973,6 +990,7 @@ updateLabelBtn.addEventListener('click', async (e) => {
             method: 'GET',
             headers: { 
                 'Content-Type': 'application/json',
+                'Authorization': `Bearer ${token}`,
                 'bypass-tunnel-reminder': 'true',
                 'tuna-skip-browser-warning': 'true'
          }
