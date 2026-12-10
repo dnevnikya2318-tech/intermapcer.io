@@ -333,7 +333,7 @@ async function showTitle() {
                     'bypass-tunnel-reminder': 'true',
                     'tuna-skip-browser-warning': 'true'
                 },
-                body: JSON.stringify({ ownerId: oldMap.ownerId, title: mapTitleInput.value, isPublic: oldMap.isPublic, imagePath: oldMap.imagePath, imageName: oldMap.imageName })
+                body: JSON.stringify({ title: mapTitleInput.value, isPublic: oldMap.isPublic, imagePath: oldMap.imagePath, imageName: oldMap.imageName })
             })
         } catch (error) {
             console.error("Error occured while updating maps title: ", error);
@@ -377,7 +377,7 @@ async function showTitle() {
                         'bypass-tunnel-reminder': 'true',
                         'tuna-skip-browser-warning': 'true'
                     },
-                    body: JSON.stringify({ ownerId: oldMap.ownerId, title: oldMap.title, isPublic: true, imagePath: oldMap.imagePath, imageName: oldMap.imageName })
+                    body: JSON.stringify({ title: oldMap.title, isPublic: true, imagePath: oldMap.imagePath, imageName: oldMap.imageName })
                 })
             } catch (error) {
                 console.error("Error occured while updating maps access level: ", error);
@@ -403,7 +403,7 @@ async function showTitle() {
                         'bypass-tunnel-reminder': 'true',
                         'tuna-skip-browser-warning': 'true'
                     },
-                    body: JSON.stringify({ ownerId: oldMap.ownerId, title: oldMap.title, isPublic: false, imagePath: oldMap.imagePath, imageName: oldMap.imageName })
+                    body: JSON.stringify({ title: oldMap.title, isPublic: false, imagePath: oldMap.imagePath, imageName: oldMap.imageName })
                 })
             } catch (error) {
                 console.error("Error occured while updating maps access level: ", error);
@@ -683,8 +683,6 @@ async function loadMapsList(userId) {
 
 async function uploadMap(file) {
     if (file.type.startsWith('image/')) {
-        const ownerId = getUserId(token);
-
         const s3Data = await s3Response(file);
         
         try {
@@ -692,10 +690,11 @@ async function uploadMap(file) {
                 method: 'POST',
                 headers: { 
                     'Content-Type': 'application/json', 
+                    'Authorization': `Bearer ${token}`,
                     'bypass-tunnel-reminder': 'true',
                     'tuna-skip-browser-warning': 'true'
                  },
-                body: JSON.stringify({ ownerId: ownerId, title: "My Map", isPublic: false, imagePath: s3Data.imageUrl, imageName: s3Data.imageName })
+                body: JSON.stringify({ title: "My Map", isPublic: false, imagePath: s3Data.imageUrl, imageName: s3Data.imageName })
             });
             if (!response.ok) {
                 throw new Error('Unexpected error.');
