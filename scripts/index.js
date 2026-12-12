@@ -1,6 +1,8 @@
 const mainTitle = document.getElementById('mainTitle');
 const dropArea = document.getElementById('dropArea');
 const fileInput = document.getElementById('fileInput');
+const mapUploadError = document.getElementById('mapUploadError');
+const maxImageBytes = 50_000_000;
 const viewArea = document.getElementById('viewArea');
 const fullPreview = document.getElementById('fullPreview');
 const resetBtn = document.getElementById('resetBtn');
@@ -231,9 +233,9 @@ async function createMarker(point) {
 dropArea.addEventListener('click', () => fileInput.click());
 
 fileInput.addEventListener('change', async () => {
-    if (fileInput.files.length) {
-        await uploadMap(fileInput.files[0]);
-    }
+    const file = fileInput.files[0];
+    fileInput.value = '';
+    if (file) await uploadMap(file);
 });
 
 dropArea.addEventListener('dragover', (e) => {
@@ -492,7 +494,8 @@ addLabelBtn.addEventListener('click', async () => {
     const rect = imageWrapper.getBoundingClientRect();
     if (currMarkImage != null)
     {
-        const imageUploadResponse = await s3Response(currMarkImage);
+        const imageUploadResponse = await uploadMarkImage(currMarkImage);
+        if (!imageUploadResponse) return;
         markImageName = imageUploadResponse.imageName;
         markImagePath = imageUploadResponse.imageUrl;
         removeMarkImage();
@@ -596,13 +599,24 @@ const getUserId = (token) => {
     }
 }
 
+function imageValidationError(file) {
+    if (file.size === 0) return 'Select a non-empty image.';
+    if (file.size > maxImageBytes) return 'The image must be 50 MB or smaller.';
+    if (!/\.(png|jpe?g|webp)$/i.test(file.name)) return 'Select a PNG, JPEG or WebP image.';
+    return '';
+}
+
 const s3Response = async (fileObject) => {
+    const validationError = imageValidationError(fileObject);
+    if (validationError) throw new Error(validationError);
+
     const formData = new FormData();
 
     formData.append('file', fileObject);
 
+    let response;
     try {
-        const response = await fetch(`${apiBaseUrl}/api/images/upload`, {
+        response = await fetch(`${apiBaseUrl}/api/images/upload`, {
             method: 'POST',
             headers: {
                     'Authorization': `Bearer ${token}`,
@@ -612,16 +626,27 @@ const s3Response = async (fileObject) => {
             body: formData
         });
 
-        if (!response.ok){
-            const errorText = await response.text();
-            throw new Error('Unexpected error: ', errorText);
-        }
+    } catch {
+        throw new Error('Image upload failed. Try again.');
+    }
 
-        const data = await response.json();
+    if (response.status === 413) throw new Error('The image must be 50 MB or smaller.');
+    if (response.status === 415) throw new Error('Select a PNG, JPEG or WebP image with the matching file extension.');
+    if (!response.ok) throw new Error('Image upload failed. Try again.');
 
-        return data;
-    } catch (error){
-        console.error('Error occured during upload.');
+    try {
+        return await response.json();
+    } catch {
+        throw new Error('Image upload failed. Try again.');
+    }
+}
+
+async function uploadMarkImage(file) {
+    try {
+        return await s3Response(file);
+    } catch (error) {
+        alert(error.message);
+        return null;
     }
 }
 
@@ -694,34 +719,42 @@ async function loadMapsList(userId) {
 }
 
 async function uploadMap(file) {
-    if (file.type.startsWith('image/')) {
-        const s3Data = await s3Response(file);
-        
-        try {
-            const response = await fetch(`${apiBaseUrl}/maps`, {
-                method: 'POST',
-                headers: { 
-                    'Content-Type': 'application/json', 
-                    'Authorization': `Bearer ${token}`,
-                    'bypass-tunnel-reminder': 'true',
-                    'tuna-skip-browser-warning': 'true'
-                 },
-                body: JSON.stringify({ title: "My Map", isPublic: false, imagePath: s3Data.imageUrl, imageName: s3Data.imageName })
-            });
-            if (!response.ok) {
-                throw new Error('Unexpected error.');
-            }
-            currMapId = await response.json();
-        } catch (error) {
-            console.error(error);
-            return;
+    mapUploadError.textContent = '';
+    let s3Data;
+    try {
+        s3Data = await s3Response(file);
+    } catch (error) {
+        mapUploadError.textContent = error.message;
+        return;
+    }
+
+    try {
+        const response = await fetch(`${apiBaseUrl}/maps`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${token}`,
+                'bypass-tunnel-reminder': 'true',
+                'tuna-skip-browser-warning': 'true'
+            },
+            body: JSON.stringify({ title: "My Map", isPublic: false, imagePath: s3Data.imageUrl, imageName: s3Data.imageName })
+        });
+        if (!response.ok) {
+            throw new Error('Unexpected error.');
         }
+        currMapId = await response.json();
+    } catch (error) {
+        mapUploadError.textContent = 'Could not create the map. Try again.';
+        console.error(error);
+        return;
+    }
+
+    try {
         await showMap(s3BaseUrl + s3Data.imageName);
-        try {
-            await showTitle();
-        } catch (error) {
-            console.error('Failed to load the new map details:', error);
-        }
+        await showTitle();
+    } catch (error) {
+        mapUploadError.textContent = 'The map was created, but its preview could not be loaded.';
+        console.error(error);
     }
 }
 
@@ -837,6 +870,13 @@ markImageInput.addEventListener('change', (e) => {
     const file = e.target.files[0];
 
     if (file) {
+        const validationError = imageValidationError(file);
+        if (validationError) {
+            markImageInput.value = '';
+            alert(validationError);
+            return;
+        }
+
         const reader = new FileReader();
         
         reader.onload = function(e) {
@@ -971,6 +1011,7 @@ updateLabelBtn.addEventListener('click', async (e) => {
     e.preventDefault();
     const markId = selectedMarkerId;
     hidePopups();
+    removeMarkImage();
 
     const rect = imageWrapper.getBoundingClientRect();
     const x = e.clientX - rect.left;
@@ -1038,10 +1079,9 @@ putLabelBtn.addEventListener('click', async () => {
         markImageName = currPoint.ImageName;
         markImagePath = currPoint.ImagePath;
     }
-    // To update
-    if ((markImagePath != null && previewMarkImage.src != currPoint.ImagePath) //If there was image and it has been swapped
-        || (currPoint.ImagePath == null && uploadPlusIcon.style.display == 'none')){ //If there was no image and it was added
-        const imageUploadResponse = await uploadImageFromUrl(previewMarkImage.src);
+    if (currMarkImage) {
+        const imageUploadResponse = await uploadMarkImage(currMarkImage);
+        if (!imageUploadResponse) return;
         markImageName = imageUploadResponse.imageName;
         markImagePath = imageUploadResponse.imageUrl;
         removeMarkImage();
@@ -1098,42 +1138,6 @@ putLabelBtn.addEventListener('click', async () => {
         console.error(error);
     }
 })
-
-const uploadImageFromUrl = async (imageUrl) => {
-    try {
-        const response = await fetch(imageUrl, {
-            headers: { 
-                'bypass-tunnel-reminder': 'true',
-                'tuna-skip-browser-warning': 'true'
-             }
-        });
-
-        if(!response.ok) {
-            throw new Error(`Unable to download image: ${response.statusText}`);
-        }
-
-        const blob = await response.blob();
-
-        const mimeExtensions = {
-            'image/jpeg': 'jpg',
-            'image/jpg': 'jpg',
-            'image/png': 'png',
-            'image/gif': 'gif',
-            'image/webp': 'webp',
-            'image/svg+xml': 'svg'
-        };
-
-        const ext = mimeExtensions[blob.type] || 'jpg';
-
-        const filename = `image-${Date.now()}.${ext}`;
-
-        const fileObject = new File([blob], filename, { type: blob.type });
-
-        return await s3Response(fileObject);
-    } catch (error) {
-        console.error('Error occured during image processing:', error);
-    }
-}
 
 async function loadImage(imageUrl, imgElementId) {
     const response = await fetch(imageUrl, {

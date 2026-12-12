@@ -28,9 +28,10 @@
             </form>
             <form id="verificationForm">
                 <h1>Verify E-mail</h1>
-                <span>Code has been sent to your E-mail</span>
+                <span id="verificationMessage" role="status"></span>
                 <input type="text" id="verificationInput" placeholder="XXXXXX" required>
                 <button type="submit">Confirm</button>
+                <button type="button" id="resendCode">Resend code</button>
             </form>
         </div>
 

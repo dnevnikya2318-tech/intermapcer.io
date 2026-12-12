@@ -3,12 +3,45 @@ const registerBtn = document.getElementById('register');
 const loginBtn = document.getElementById('login');
 const verificationForm = document.getElementById('verificationForm');
 const verificationInput = document.getElementById('verificationInput');
+const verificationMessage = document.getElementById('verificationMessage');
+const resendCodeBtn = document.getElementById('resendCode');
 const registerForm = document.getElementById('registerForm');
 
 let currEmail = null;
 let configResponse = null;
 let config = null;
 let apiBaseUrl = null;
+let resendTimer = null;
+
+function setResendCooldown(seconds = 0) {
+    clearInterval(resendTimer);
+    const availableAt = Date.now() + seconds * 1000;
+
+    function updateButton() {
+        const remaining = Math.max(0, Math.ceil((availableAt - Date.now()) / 1000));
+        resendCodeBtn.disabled = remaining > 0;
+        resendCodeBtn.textContent = remaining > 0 ? `Resend code (${remaining}s)` : 'Resend code';
+        if (remaining === 0) {
+            clearInterval(resendTimer);
+        }
+    }
+
+    if (seconds > 0) {
+        resendTimer = setInterval(updateButton, 1000);
+    }
+    updateButton();
+}
+
+function showVerification(email, message, retryAfterSeconds) {
+    currEmail = email;
+    verificationForm.reset();
+    verificationMessage.textContent = message;
+    setResendCooldown(retryAfterSeconds);
+    registerForm.style.display = 'none';
+    verificationForm.style.display = 'flex';
+    container.classList.add('active');
+    verificationInput.focus();
+}
 
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -43,7 +76,16 @@ document.getElementById('loginForm').addEventListener('submit', async (e) => {
             body: JSON.stringify({ email: emailLogin, password: passwordLogin})
         });
 
-        if (!response.ok){
+        if (!response.ok) {
+            if (response.status === 401 && response.headers.get('content-type')?.includes('application/json')) {
+                const error = await response.json();
+                if (error.code === 'email_not_confirmed') {
+                    document.getElementById('loginForm').reset();
+                    messageElement.textContent = '';
+                    showVerification(emailLogin, 'Enter your verification code or request a new one.');
+                    return;
+                }
+            }
             throw new Error('Invalid credentials');
         }
 
@@ -101,23 +143,45 @@ registerForm.addEventListener('submit', async (e) => {
 
         const data = await response.json();
 
-        // Успешная регистрация
-        messageElement.style.color = 'green';
-        messageElement.innerText = data.message || 'Successful registration!';
-
-        // Сохраняем e-mail для метода верификации
-        currEmail = emailInput;
-
-        // Очищаем форму
-        document.getElementById('registerForm').reset();
-
-        registerForm.style.display = 'none'
-        verificationForm.style.display = 'flex';
-        
-
+        registerForm.reset();
+        showVerification(emailInput, data.message, data.retryAfterSeconds);
     } catch (error) {
         // Выводим ошибку, которую прислал сервер
         messageElement.innerText = error.message;
+    }
+});
+
+resendCodeBtn.addEventListener('click', async () => {
+    if (!currEmail || resendCodeBtn.disabled) return;
+
+    const email = currEmail;
+    resendCodeBtn.disabled = true;
+    verificationMessage.textContent = 'Requesting a new code…';
+
+    try {
+        const response = await fetch(`${apiBaseUrl}/api/auth/resend-code`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'bypass-tunnel-reminder': 'true',
+                'tuna-skip-browser-warning': 'true'
+            },
+            body: JSON.stringify({ email })
+        });
+        if (!response.ok) {
+            throw new Error('Could not request a new code. Please try again.');
+        }
+
+        const data = await response.json();
+        if (currEmail === email) {
+            verificationMessage.textContent = data.message;
+            setResendCooldown(data.retryAfterSeconds);
+        }
+    } catch (error) {
+        if (currEmail === email) {
+            verificationMessage.textContent = 'Could not request a new code. Please try again.';
+            setResendCooldown();
+        }
     }
 });
 

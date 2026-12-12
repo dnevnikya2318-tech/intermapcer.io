@@ -297,6 +297,15 @@ header{
     font-size: 15px;
     color: rgb(95, 80, 48);
     font-style: italic;
+    text-align: center;
+}
+
+#mapUploadError {
+    position: absolute;
+    inset: auto 16px 12px;
+    color: #e8a39a;
+    font-size: 14px;
+    text-align: center;
 }
 
 /* Эффект при перетаскивании файла над областью */

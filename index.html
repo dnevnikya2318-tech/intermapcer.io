@@ -64,8 +64,9 @@
                     <div id="worldIcon">🗺</div>
                     <span class="drop-zone__prompt">DRAG YOUR MAP HERE</span>
                     <span id="inputPrompt">or click to browse your charts</span>
-                    <span id="inputImageTypes">PNG, JPG, WEBP — any image of your world</span>
-                    <input type="file" id="fileInput" class="drop-zone__input" accept="image/*">
+                    <span id="inputImageTypes">PNG, JPEG or WebP · Max 50 MB per file</span>
+                    <span id="mapUploadError" role="alert"></span>
+                    <input type="file" id="fileInput" class="drop-zone__input" accept=".png,.jpg,.jpeg,.webp" aria-describedby="inputImageTypes">
                 </div>
 
                 <!-- Контейнер для просмотра (появляется вместо drop_zone) -->
@@ -105,7 +106,7 @@
                                         <span class="upload-plus-icon" id="uploadPlusIcon">+</span>
                                         <img src="" alt="Preview" class="preview-mark-image" id="previewMarkImage">
                                     </div>
-                                    <input type="file" id="markImageInput" class="mark-image-input" accept="image/*">
+                                    <input type="file" id="markImageInput" class="mark-image-input" accept=".png,.jpg,.jpeg,.webp">
                                 </div>
                             </div>
                             <div id="popupSecondRow" style="width: 100%; display: flex; margin-bottom: 2%;">
