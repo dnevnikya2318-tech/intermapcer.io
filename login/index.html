@@ -11,25 +11,28 @@
     <link rel="icon" type="image/jpg" href="../favicon.png">
 
     <title>InterMapcer</title>
+    <link rel="stylesheet" href="../css/interaction.css">
 </head>
 
-<body>
-    <div class="container" id="container">
+<body class="auth-page">
+    <div id="notice" role="status" aria-live="polite" aria-atomic="true"></div>
+    <div id="activity" role="status" aria-live="polite"></div>
+    <div class="container" id="container" hidden>
         <div class="form-container sign-up">
             <form id="registerForm">
                 <h1>Create Account</h1>
                 <span>Register with E-mail</span>
-                <input type="text" id="usernameRegister" placeholder="Username" required>
-                <input type="email" id="emailRegister" placeholder="Enter E-mail" required>
-                <input type="password" id="passwordRegister" placeholder="Enter Password" required>
-                <input type="password" id="confirmPassword" placeholder="Confirm Password" required>
+                <input type="text" id="usernameRegister" aria-label="Username" placeholder="Username" required>
+                <input type="email" id="emailRegister" aria-label="Enter E-mail" placeholder="Enter E-mail" required>
+                <input type="password" id="passwordRegister" aria-label="Enter Password" placeholder="Enter Password" required>
+                <input type="password" id="confirmPassword" aria-label="Confirm Password" placeholder="Confirm Password" required>
                 <button type="submit">Sign Up</button>
-                <p id="messageRegister"></p>
+                <p role="alert" id="messageRegister"></p>
             </form>
             <form id="verificationForm">
                 <h1>Verify E-mail</h1>
                 <span id="verificationMessage" role="status"></span>
-                <input type="text" id="verificationInput" placeholder="XXXXXX" required>
+                <input type="text" id="verificationInput" autocomplete="one-time-code" aria-label="XXXXXX" placeholder="XXXXXX" required>
                 <button type="submit">Confirm</button>
                 <button type="button" id="resendCode">Resend code</button>
             </form>
@@ -39,13 +42,13 @@
             <form id="loginForm">
                 <h1>Sign In</h1>
                 <span>Login With E-mail & Password</span>
-                <input type="email" id="emailLogin" placeholder="Enter E-mail" required>
-                <input type="password" id="passwordLogin" placeholder="Enter Password" required>
+                <input type="email" id="emailLogin" aria-label="Enter E-mail" placeholder="Enter E-mail" required>
+                <input type="password" id="passwordLogin" aria-label="Enter Password" placeholder="Enter Password" required>
                 <a href="#">Forget Password?</a>
                 <button type="submit">Sign In</button>
-                <p id="messageLogin"></p>
+                <p role="alert" id="messageLogin"></p>
             </form>
-            
+
         </div>
 
         <div class="toggle-container">
@@ -63,10 +66,8 @@
             </div>
         </div>
 
-
     </div>
 
-
-    <script src="../scripts/login.js"></script>
+    <script type="module" src="../scripts/login.js"></script>
 </body>
 </html>

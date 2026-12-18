@@ -1,9 +1,12 @@
 {
   "type": "module",
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "lint": "eslint scripts tests"
   },
-  "dependencies": {
-    "axios": "^1.20.0"
-  }  
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0"
+  }
 }

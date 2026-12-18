@@ -1,10 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
+import { startEditor } from '../scripts/index.js';
+import { startPublic } from '../scripts/public.js';
 import { setImmediate as flush } from 'node:timers/promises';
-
-const script = readFileSync(new URL('../scripts/index.js', import.meta.url), 'utf8');
 
 class Element extends EventTarget {
     dataset = {};
@@ -32,6 +30,8 @@ class Element extends EventTarget {
     }
     append(child) { this.children.push(child); }
     focus() {}
+    closest() { return null; }
+    setPointerCapture() {}
     blur() {}
     setAttribute(name, value) { this[name] = value; }
     fire(type = 'click') {
@@ -46,6 +46,13 @@ async function editor(publicPage = false) {
     const calls = [];
     const links = [];
     const alerts = [];
+    Object.defineProperty(el('notice'), 'textContent', {
+        set(message) {
+            this.message = message;
+            if (message && this.className === 'error') alerts.push(message);
+        },
+        get() { return this.message; }
+    });
     const urls = [];
     const revoked = [];
     const markers = () => el('markersLayer').children.filter(child => child.className === 'marker');
@@ -57,7 +64,9 @@ async function editor(publicPage = false) {
     const api = {
         points: [],
         requests: new Map(),
-        async fetch(url, { method = 'GET', body, signal } = {}) {
+        headers: new Map(),
+        async fetch(url, { method = 'GET', body, signal, headers } = {}) {
+            api.headers.set(url, headers);
             api.requests.set(url, signal);
             const payload = typeof body === 'string' ? JSON.parse(body) : undefined;
             calls.push([method, url, payload]);
@@ -65,7 +74,7 @@ async function editor(publicPage = false) {
             const id = url.split('/').at(-1);
             let data = maps.find(map => map.id === id);
             if (url.includes('/user/')) data = maps;
-            if (url.includes('config.json')) data = { API_BASE_URL: '', S3_BASE_URL: '' };
+            if (url.includes('config.json')) data = { API_BASE_URL: '', S3_BASE_URL: '', FRONT_BASE_URL: '' };
             if (url.includes('/landmarks/map/')) data = api.points.filter(p => p.mapId === id);
             else if (url.includes('/landmarks/')) data = api.points.find(p => p.id === id);
             if (url === '/api/images/upload') data = { imageName: 'new.png', imageUrl: '/new.png' };
@@ -73,15 +82,17 @@ async function editor(publicPage = false) {
             if (url === '/maps') data = 'created-map';
             const ok = !api.fail?.(method, url);
             if (ok && method === 'PUT') { Object.assign(data, payload); data = id; }
-            return { ok, json: async () => data, blob: async () => url };
+            return { ok, status: ok ? 200 : 500, json: async () => data, blob: async () => url };
         }
     };
+    const storage = new Map([['authToken', 'test.' + btoa(JSON.stringify({ sub: 'me' })) + '.test']]);
     const context = {
         document: Object.assign(new EventTarget(), {
-            getElementById: el, createElement: () => new Element(), querySelectorAll
+            documentElement: new Element(), getElementById: el, createElement: () => new Element(), querySelectorAll
         }),
         window: Object.assign(new EventTarget(), { alert: msg => alerts.push(msg), location: { search: '?map=A' } }),
-        localStorage: { getItem: () => 'token' }, AbortController, URLSearchParams, FormData,
+        localStorage: { getItem: key => storage.get(key) ?? null, removeItem: key => storage.delete(key) },
+        AbortController, URLSearchParams, FormData,
         navigator: { clipboard: { writeText: async url => { links.push(url); } } },
         URL: {
             createObjectURL(blob) { const url = blob.name || blob; urls.push(url); return url; },
@@ -90,13 +101,13 @@ async function editor(publicPage = false) {
         fetch: api.fetch, setTimeout: () => {}, clearTimeout: () => {}
     };
     const state = { el, api, calls, markers, alerts, urls, revoked, document: context.document };
-    runInNewContext(readFileSync(new URL('../scripts/mapImages.js', import.meta.url), 'utf8'), context);
     if (publicPage) {
-        runInNewContext(readFileSync(new URL('../scripts/public.js', import.meta.url), 'utf8'), context);
-        return state;
+        context.document.addEventListener('DOMContentLoaded', () => startPublic(context));
+        return { ...state, storage, window: context.window };
     }
-    runInNewContext(script, context);
-    await runInNewContext("apiBaseUrl = ''; s3BaseUrl = ''; frontBaseUrl = ''; loadMapsList('me')", context);
+    await startEditor(context);
+    el('mainEmblem').fire();
+    await flush();
     const [a, deleteA, b, deleteB] = el('sidebarContent').children;
     const open = async item => { item.fire(); await flush(); };
     return { ...state, links, a, b, deleteA, deleteB, open };
@@ -468,4 +479,378 @@ test('switching maps aborts a pending list and ignores its late response', async
     assert.equal(markers().length, 0);
     assert.equal(el('mapTitleInput').value, 'B');
     assert.ok(!calls.some(c => c[1] === 'p.png'));
+});
+
+test('public account links the signed-in name to home and logs out to login', async () => {
+    const { document, el, storage, window, api } = await editor(true);
+    const claims = { nameid: 'me', unique_name: 'Антон', exp: Math.floor(Date.now() / 1000) + 600 };
+    storage.set('authToken', 'test.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.test');
+    document.dispatchEvent(new Event('DOMContentLoaded'));
+    await flush();
+    assert.equal(el('userName').textContent, 'Антон');
+    assert.equal(el('userName').href, '../');
+    assert.equal(el('userName').title, 'Go to home page');
+    assert.equal(el('logoutBtn').textContent, 'Log Out');
+    assert.equal(el('loginBtn').hidden, true);
+    for (const headers of api.headers.values()) assert.equal(headers?.Authorization, undefined);
+    el('logoutBtn').fire();
+    assert.equal(storage.has('authToken'), false);
+    assert.equal(window.location.href, '../login/');
+    window.dispatchEvent(new Event('pageshow'));
+    assert.equal(el('userName').textContent, 'Reader');
+    assert.equal(el('userName').href, undefined);
+    assert.equal(el('userName').title, undefined);
+    assert.equal(el('loginBtn').hidden, false);
+});
+
+test('public guests and malformed or expired sessions can read and open registration', async () => {
+    const expired = 'test.' + btoa(JSON.stringify({ sub: 'me', name: 'Old', exp: 1 })) + '.test';
+    for (const token of [null, 'invalid', expired]) {
+        const { document, el, storage, window } = await editor(true);
+        if (token) storage.set('authToken', token);
+        else storage.clear();
+        document.dispatchEvent(new Event('DOMContentLoaded'));
+        await flush();
+        assert.ok(el('pagePreloader').classList.has('done'));
+        assert.equal(el('userName').textContent, 'Reader');
+        assert.equal(el('userName').href, undefined);
+        assert.equal(el('logoutBtn').textContent, 'Register');
+        assert.equal(el('loginBtn').hidden, false);
+        assert.equal(el('loginBtn').href, '../login/?returnMap=A');
+        el('logoutBtn').fire();
+        assert.equal(window.location.href, '../login/?mode=register&returnMap=A');
+    }
+});
+
+test('public viewer displays labels without editor controls or credentials', async () => {
+    const { api, document, markers, el } = await editor(true);
+    api.points = [point()];
+    document.dispatchEvent(new Event('DOMContentLoaded'));
+    await flush();
+    const marker = markers()[0];
+    marker.fire();
+    assert.equal(el('markersLayer').children[1].style.display, 'flex');
+    marker.fire('contextmenu');
+    assert.equal(el('deletePopup').classList.has('show'), false);
+    assert.ok(api.headers.has('/maps/public/A'));
+    for (const headers of api.headers.values()) assert.equal(headers?.Authorization, undefined);
+});
+
+test('editor sends the token only to its API and reloads the sidebar without duplicates', async () => {
+    const { el, api, a, open } = await editor();
+    await open(a);
+    el('mainEmblem').fire();
+    el('mainEmblem').fire();
+    await flush();
+    assert.equal(el('sidebarContent').children.length, 4);
+    assert.match(api.headers.get('/maps/A').Authorization, /^Bearer test\./);
+    assert.equal(api.headers.get('A.png').Authorization, undefined);
+});
+
+function key(target, key) {
+    target.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key }));
+}
+
+test('map loading and title saving announce progress and release controls', async () => {
+    const { api, el, a, open } = await editor();
+    const load = Promise.withResolvers();
+    api.delay = (_, url) => url === 'A.png' ? load.promise : undefined;
+    await open(a);
+    assert.match(el('activity').textContent, /Loading map/);
+    load.resolve();
+    await flush();
+    assert.equal(el('activity').textContent, '');
+    const save = Promise.withResolvers();
+    api.delay = method => method === 'PUT' ? save.promise : undefined;
+    el('mapTitleInput').value = 'New title';
+    el('mapTitleForm').fire('submit');
+    assert.equal(el('mapTitleSubmit').disabled, true);
+    assert.equal(el('toggleAccess').disabled, true);
+    save.resolve();
+    await flush();
+    assert.equal(el('mapTitleSubmit').disabled, false);
+    assert.equal(el('activity').textContent, '');
+    assert.equal(el('notice').textContent, 'Title saved');
+});
+
+test('named deletion dialog and sidebar close on Escape without a DELETE', async () => {
+    const { el, a, open, document, calls } = await editor();
+    await open(a);
+    el('mainEmblem').fire();
+    await flush();
+    const [active, , , removeB] = el('sidebarContent').children;
+    assert.equal(active['aria-current'], 'true');
+    removeB.fire();
+    assert.equal(el('deleteMapName').textContent, 'B');
+    assert.equal(el('root').inert, true);
+    key(document, 'Escape');
+    assert.equal(el('root').inert, false);
+    assert.equal(el('deletePopupOverlay').inert, true);
+    el('mainEmblem').fire();
+    key(document, 'Escape');
+    assert.equal(el('sidebar').inert, true);
+    assert.ok(!calls.some(([method]) => method === 'DELETE'));
+});
+
+test('keyboard placement opens the editor and Escape cancels the draft', async () => {
+    const { el, document, calls } = await withPoints();
+    el('placePoint').fire();
+    assert.equal(el('placePoint')['aria-pressed'], 'true');
+    key(el('mapViewport'), 'Enter');
+    assert.ok(el('labelPopup').classList.has('show'));
+    key(document, 'Escape');
+    assert.equal(el('labelPopup').classList.has('show'), false);
+    assert.equal(el('placePoint')['aria-pressed'], 'false');
+    assert.ok(!calls.some(([method]) => method === 'POST'));
+});
+
+test('zoom buttons, keyboard and wheel preserve marker coordinates and reset on map change', async () => {
+    const { el, b, open, markers } = await withPoints(point());
+    el('zoomIn').fire();
+    assert.equal(el('imageWrapper').style.width, '125%');
+    assert.equal(markers()[0].style.left, '15%');
+    key(el('mapViewport'), '-');
+    assert.equal(el('zoomReset').textContent, '100%');
+    const wheel = Object.assign(new Event('wheel', { cancelable: true }), { deltaY: -120, clientX: 40, clientY: 40 });
+    el('mapViewport').dispatchEvent(wheel);
+    assert.ok(wheel.defaultPrevented);
+    assert.equal(el('zoomReset').textContent, '115%');
+    await open(b);
+    assert.equal(el('zoomReset').textContent, '100%');
+    assert.equal(el('zoomOut').disabled, true);
+});
+
+function mockFullscreen(document) {
+    document.documentElement.requestFullscreen = async () => {
+        document.fullscreenElement = document.documentElement;
+        document.dispatchEvent(new Event('fullscreenchange'));
+    };
+    document.exitFullscreen = async () => {
+        document.fullscreenElement = null;
+        document.dispatchEvent(new Event('fullscreenchange'));
+    };
+}
+
+test('fullscreen toggles without resetting the map or zoom and follows browser exit', async () => {
+    const { document, el } = await withPoints(point());
+    mockFullscreen(document);
+    el('zoomIn').fire();
+    const button = el('fullscreenBtn');
+    button.fire();
+    await flush();
+    assert.equal(document.fullscreenElement, document.documentElement);
+    assert.ok(el('root').classList.has('map-fullscreen'));
+    assert.equal(button['aria-label'], 'Exit fullscreen');
+    button.fire();
+    await flush();
+    assert.equal(document.fullscreenElement, null);
+    assert.equal(el('zoomReset').textContent, '125%');
+    assert.equal(el('viewArea').style.display, 'block');
+    button.fire();
+    await flush();
+    await document.exitFullscreen();
+    assert.equal(button['aria-label'], 'Enter fullscreen');
+    assert.ok(!el('root').classList.has('map-fullscreen'));
+});
+
+test('F toggles fullscreen on both pages and updates the tooltip', async () => {
+    for (const publicPage of [false, true]) {
+        const { document, el, open, a } = await editor(publicPage);
+        mockFullscreen(document);
+        if (publicPage) {
+            document.dispatchEvent(new Event('DOMContentLoaded'));
+            await flush();
+        } else {
+            await open(a);
+        }
+        key(document, 'f');
+        await flush();
+        assert.equal(document.fullscreenElement, document.documentElement);
+        assert.equal(el('fullscreenBtn').title, 'Exit fullscreen (F)');
+        key(document, 'F');
+        await flush();
+        assert.equal(document.fullscreenElement, null);
+        assert.equal(el('fullscreenBtn').title, 'Enter fullscreen (F)');
+    }
+});
+
+test('fullscreen shortcut requires an open map and ignores repeats, typing and browser shortcuts', async () => {
+    const { document, el, open, a } = await editor();
+    const press = options => document.dispatchEvent(Object.assign(new Event('keydown'), { key: 'f', ...options }));
+    press();
+    assert.ok(!el('root').classList.has('map-fullscreen'));
+    await open(a);
+    for (const flag of ['ctrlKey', 'metaKey', 'altKey', 'repeat', 'isComposing']) {
+        press({ [flag]: true });
+        assert.ok(!el('root').classList.has('map-fullscreen'));
+    }
+    document.closest = () => el('titleInput');
+    press();
+    assert.ok(!el('root').classList.has('map-fullscreen'));
+    delete document.closest;
+    press({ key: 'а', code: 'KeyF' });
+    await flush();
+    assert.ok(el('root').classList.has('map-fullscreen'));
+    el('resetBtn').fire();
+    press();
+    assert.ok(!el('root').classList.has('map-fullscreen'));
+});
+
+test('fullscreen controls hide after three idle seconds and wake without changing zoom', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { el, document } = await withPoints();
+    mockFullscreen(document);
+    const hidden = () => el('root').classList.has('controls-hidden');
+    el('zoomIn').fire();
+    el('fullscreenBtn').fire();
+    await flush();
+    t.mock.timers.tick(2999);
+    assert.equal(hidden(), false);
+    document.dispatchEvent(new Event('pointermove'));
+    t.mock.timers.tick(2999);
+    assert.equal(hidden(), false);
+    t.mock.timers.tick(1);
+    assert.equal(hidden(), true);
+    for (const type of ['pointermove', 'pointerdown', 'keydown', 'wheel']) {
+        document.dispatchEvent(new Event(type));
+        assert.equal(hidden(), false);
+        t.mock.timers.tick(3000);
+        assert.equal(hidden(), true);
+    }
+    assert.equal(el('zoomReset').textContent, '125%');
+    await document.exitFullscreen();
+    assert.equal(hidden(), false);
+    document.dispatchEvent(new Event('pointermove'));
+    t.mock.timers.tick(4000);
+    assert.equal(hidden(), false);
+});
+
+test('mouse over fullscreen controls prevents hiding until three seconds after leaving', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { el, document } = await withPoints();
+    const hidden = () => el('root').classList.has('controls-hidden');
+    const move = y => document.dispatchEvent(Object.assign(new Event('pointermove'), {
+        pointerType: 'mouse', clientX: 50, clientY: y
+    }));
+    el('fullscreenBtn').fire();
+    await flush();
+    move(20);
+    t.mock.timers.tick(6000);
+    assert.equal(hidden(), false);
+    document.dispatchEvent(new Event('wheel'));
+    t.mock.timers.tick(3000);
+    assert.equal(hidden(), false);
+    move(150);
+    t.mock.timers.tick(2999);
+    assert.equal(hidden(), false);
+    t.mock.timers.tick(1);
+    assert.equal(hidden(), true);
+    move(20);
+    t.mock.timers.tick(4000);
+    assert.equal(hidden(), false);
+    document.dispatchEvent(Object.assign(new Event('pointerleave'), { pointerType: 'mouse' }));
+    t.mock.timers.tick(3000);
+    assert.equal(hidden(), true);
+    key(document, 'Escape');
+});
+
+test('public viewer cancels the idle timer on leaving in-tab fullscreen', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { el, document } = await editor(true);
+    document.dispatchEvent(new Event('DOMContentLoaded'));
+    await flush();
+    el('fullscreenBtn').fire();
+    await flush();
+    t.mock.timers.tick(3000);
+    assert.ok(el('root').classList.has('controls-hidden'));
+    document.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerType: 'touch' }));
+    assert.ok(!el('root').classList.has('controls-hidden'));
+    key(document, 'Escape');
+    t.mock.timers.tick(3000);
+    assert.ok(!el('root').classList.has('controls-hidden'));
+});
+
+test('reset exits fullscreen even when the browser is still entering it', async () => {
+    for (const delayed of [false, true]) {
+        const { document, el } = await withPoints();
+        mockFullscreen(document);
+        const gate = Promise.withResolvers();
+        const page = document.documentElement;
+        const enter = page.requestFullscreen.bind(page);
+        if (delayed) page.requestFullscreen = () => gate.promise.then(enter);
+        el('fullscreenBtn').fire();
+        await flush();
+        el('resetBtn').fire();
+        gate.resolve();
+        await flush();
+        assert.equal(document.fullscreenElement, null);
+        assert.ok(!el('root').classList.has('map-fullscreen'));
+        assert.equal(el('viewArea').style.display, 'none');
+        assert.equal(el('dropArea').style.display, 'flex');
+    }
+});
+
+test('public viewer falls back to in-tab fullscreen and Escape restores normal layout', async () => {
+    const { document, el } = await editor(true);
+    document.documentElement = { async requestFullscreen() { throw new Error('Unavailable'); } };
+    document.dispatchEvent(new Event('DOMContentLoaded'));
+    await flush();
+    el('fullscreenBtn').fire();
+    await flush();
+    assert.ok(el('root').classList.has('map-fullscreen'));
+    key(document, 'Escape');
+    assert.ok(!el('root').classList.has('map-fullscreen'));
+});
+
+test('wheel at either zoom limit cannot scroll the map or the page', async () => {
+    const { el } = await withPoints();
+    const viewport = el('mapViewport');
+    function checkLimit(deltaY, expectedZoom) {
+        viewport.scrollTop = 90;
+        const event = Object.assign(new Event('wheel', { cancelable: true }), { deltaY, clientX: 40, clientY: 40 });
+        viewport.dispatchEvent(event);
+        assert.ok(event.defaultPrevented);
+        assert.equal(viewport.scrollTop, 90);
+        assert.equal(el('zoomReset').textContent, expectedZoom);
+    }
+    checkLimit(120, '100%');
+    for (let i = 0; i < 8; i++) el('zoomIn').fire();
+    checkLimit(-120, '500%');
+});
+
+test('left drag pans the map until release without placing a point', async () => {
+    const { el } = await withPoints();
+    const image = el('fullPreview');
+    const viewport = el('mapViewport');
+    const pointer = (type, clientX, clientY) => image.dispatchEvent(Object.assign(new Event(type),
+        { button: 0, pointerType: 'mouse', pointerId: 1, clientX, clientY }));
+    el('zoomIn').fire();
+    el('placePoint').fire();
+    viewport.scrollLeft = 100;
+    viewport.scrollTop = 100;
+    pointer('pointerdown', 70, 50);
+    pointer('pointermove', 40, 30);
+    assert.deepEqual([viewport.scrollLeft, viewport.scrollTop], [130, 120]);
+    pointer('pointermove', 50, 45);
+    pointer('pointerup', 50, 45);
+    pointer('pointermove', 80, 90);
+    image.fire();
+    assert.deepEqual([viewport.scrollLeft, viewport.scrollTop], [120, 105]);
+    assert.ok(!el('labelPopup').classList.has('show'));
+});
+
+test('pinch zoom uses both pointers and does not create a point during the gesture', async () => {
+    const { el } = await withPoints();
+    const image = el('fullPreview');
+    const pointer = (type, pointerId, clientX) => image.dispatchEvent(Object.assign(new Event(type),
+        { button: 0, pointerId, clientX, clientY: 40 }));
+    el('placePoint').fire();
+    pointer('pointerdown', 1, 10);
+    pointer('pointerdown', 2, 30);
+    pointer('pointermove', 2, 50);
+    pointer('pointerup', 2, 50);
+    pointer('pointerup', 1, 10);
+    image.fire();
+    assert.equal(el('zoomReset').textContent, '200%');
+    assert.ok(!el('labelPopup').classList.has('show'));
 });

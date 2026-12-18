@@ -56,10 +56,6 @@ header{
     cursor: pointer;
 }
 
-#mainEmblem:hover{
-    background: radial-gradient(circle at 35% 35%, rgb(232, 171, 42), rgb(232, 171, 42));
-}
-
 .overlay {
     position: fixed;
     top: 0;

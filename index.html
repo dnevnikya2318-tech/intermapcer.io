@@ -6,46 +6,48 @@
     <title>InterMapcer</title>
     <link rel="stylesheet" href="css/index.css">
     <link rel="icon" type="image/jpg" href="favicon.png">
+    <link rel="stylesheet" href="css/interaction.css">
 </head>
-<body>
+<body class="editor-page">
+    <div id="notice" role="status" aria-live="polite" aria-atomic="true"></div>
+    <div id="activity" role="status" aria-live="polite"></div>
     <div id="root">
         <div class="flex flex-col">
-            <header>
+            <header id="appHeader">
                 <div id="headerLeft">
-                    <div class="menu-btn" id="mainEmblem">✦</div>
+                    <button class="menu-btn" id="mainEmblem" title="My maps" aria-label="My maps" aria-controls="sidebar" aria-expanded="false">✦</button>
                     <div>
                         <div id="siteTitle">Intermapcer</div>
                         <div id="siteSubtitle">Realm Atlas</div>
                     </div>
-                    
+
                 </div>
-                <div id="headerMid">
+                <div id="headerMid" hidden>
                     <form id="mapTitleForm">
-                        <input id="mapTitleInput" type="text" placeholder="Map Title">
+                        <input id="mapTitleInput" aria-label="Map title" type="text" placeholder="Map Title">
                         <button type="submit" id="mapTitleSubmit">Update</button>
                     </form>
                     <!-- Переключатель -->
-                    <div class="toggle-public-container" id="toggleAccess">
-                        <div class="toggle-public-slider"></div>
+                    <button class="toggle-public-container" id="toggleAccess" role="switch" aria-label="Public map" aria-checked="false">
+                        <span class="toggle-public-slider"></span>
                         <span class="toggle-public-label label-private">Private</span>
                         <span class="toggle-public-label label-public">Public</span>
-                    </div>
+                    </button>
 
                     <!-- Кнопка копирования -->
                     <button class="copy-public-btn" id="copyLinkBtn">Copy link</button>
-                    
+
                 </div>
                 <div id="headerRight">
                     <div id="userInfo">You are: </div>
                     <div>✦</div>
-                    <div id="logoutBtn" class="logout-btn"><a>Log Out</a></div>
+                    <button id="logoutBtn" class="logout-btn">Log Out</button>
                 </div>
-                
-                
-                
+
             </header>
             <div class="overlay" id="overlay"></div>
-            <div class="sidebar" id="sidebar">
+            <div class="sidebar" id="sidebar" role="dialog" aria-modal="true" aria-label="My maps" inert>
+                <div class="panel-heading">My maps <button id="closeSidebar" aria-label="Close maps">✕</button></div>
                 <div class="sidebar-content" id="sidebarContent"></div>
             </div>
             <div id="main">
@@ -56,7 +58,7 @@
                     <div id="starsBottom">✦ ✦ ✦</div>
                 </div>
                 <!-- Зона загрузки -->
-                <div id="dropArea" class="drop-zone">
+                <div id="dropArea" role="button" tabindex="0" aria-label="Upload a map" class="drop-zone">
                     <div class="input-corner" style="inset: 12px auto auto 12px; border-style: solid none none solid;"></div>
                     <div class="input-corner" style="inset: 12px 12px auto auto; border-style: solid solid none none;"></div>
                     <div class="input-corner" style="inset: auto auto 12px 12px; border-style: none none solid solid;"></div>
@@ -71,62 +73,78 @@
 
                 <!-- Контейнер для просмотра (появляется вместо drop_zone) -->
                 <div id="viewArea">
-                    <div class="controls">
-                        <button id="resetBtn" type="button">╳</button>
+                    <div id="mapControls" class="controls" role="group" aria-label="Map controls">
+                        <button id="placePoint" aria-pressed="false" aria-describedby="placeHelp">＋ Add point</button>
+                        <div class="zoom-tools">
+                            <button id="zoomOut" aria-label="Zoom out" title="Zoom out (−)">−</button>
+                            <button id="zoomReset" aria-label="Reset zoom" title="Reset zoom (0)">100%</button>
+                            <button id="zoomIn" aria-label="Zoom in" title="Zoom in (+)">+</button>
+                        </div>
+                        <div class="view-tools">
+                            <button type="button" id="fullscreenBtn" aria-label="Enter fullscreen" aria-keyshortcuts="F" title="Enter fullscreen (F)">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path class="expand" d="M9 4H4v5 M15 4h5v5 M4 15v5h5 M20 15v5h-5"/>
+                                    <path class="collapse" d="M4 9h5V4 M15 4v5h5 M4 15h5v5 M15 20v-5h5"/>
+                                </svg>
+                            </button>
+                            <button id="resetBtn" aria-label="Close map" title="Close map">✕</button>
+                        </div>
                     </div>
-
+                    <p id="placeHelp" role="status" hidden>Tap the map or use the arrow keys and Enter. Press Esc to cancel.</p>
+                    <div id="mapViewport" tabindex="0" role="region" aria-label="Map. Use plus and minus to zoom.">
                     <div id="imageWrapper">
-                        <img id="fullPreview" src="" alt="Preview">
+                        <img id="fullPreview" draggable="false" alt="Map">
                         <div id="markersLayer"></div>
-                        <div id="labelPopup" class="popup">
+                        <div id="labelPopup" role="dialog" aria-label="Point editor" class="popup">
+                            <button class="close-popup" id="closeEditor" aria-label="Close point editor">✕</button>
                             <div id="popupFirstRow">
-                                <button id="markType1" class="mark-type-btn" type="button">☠</button>
-                                <button id="markType2" class="mark-type-btn" type="button">⚗</button>
-                                <button id="markType3" class="mark-type-btn" type="button">⌂</button>
-                                <button id="markType4" class="mark-type-btn" type="button">★</button>
-                                <button id="markType5" class="mark-type-btn" type="button">⚔</button>
-                                <button id="markType6" class="mark-type-btn" type="button">📜</button>
-                                <button id="markType7" class="mark-type-btn" type="button">◆</button>
-                                <button id="markType8" class="mark-type-btn" type="button">⌖</button>
-                                <button id="markType9" class="mark-type-btn" type="button">▲</button>
-                                <button id="markType10" class="mark-type-btn" type="button">⊕</button>
+                                <button id="markType1" aria-label="DUNGEON" title="DUNGEON" class="mark-type-btn" type="button">☠</button>
+                                <button id="markType2" aria-label="TAVERN" title="TAVERN" class="mark-type-btn" type="button">⚗</button>
+                                <button id="markType3" aria-label="TOWN" title="TOWN" class="mark-type-btn" type="button">⌂</button>
+                                <button id="markType4" aria-label="LANDMARK" title="LANDMARK" class="mark-type-btn" type="button">★</button>
+                                <button id="markType5" aria-label="DANGER" title="DANGER" class="mark-type-btn" type="button">⚔</button>
+                                <button id="markType6" aria-label="QUEST" title="QUEST" class="mark-type-btn" type="button">📜</button>
+                                <button id="markType7" aria-label="CAVE" title="CAVE" class="mark-type-btn" type="button">◆</button>
+                                <button id="markType8" aria-label="RUIN" title="RUIN" class="mark-type-btn" type="button">⌖</button>
+                                <button id="markType9" aria-label="CAMP" title="CAMP" class="mark-type-btn" type="button">▲</button>
+                                <button id="markType10" aria-label="PORTAL" title="PORTAL" class="mark-type-btn" type="button">⊕</button>
                                 <div>
                                     <div id="sizePreviewContainer">
                                         <div id="sizePreview">☠</div>
                                     </div>
                                     <div id="sizeChanger">
-                                        <button class="size-btn" id="sizeDecrement">–</button>
-                                        <textarea readonly id="sizeResult">16</textarea>
-                                        <button class="size-btn" id="sizeIncrement">+</button>
+                                        <button class="size-btn" id="sizeDecrement" aria-label="Decrease marker size">–</button>
+                                        <output id="sizeResult" aria-label="Marker size">16</output>
+                                        <button class="size-btn" id="sizeIncrement" aria-label="Increase marker size">+</button>
                                     </div>
                                 </div>
                                 <div class="upload-mark-image-container">
-                                    <div class="remove-mark-image-btn" id="removeMarkImageBtn" title="Remove image"></div>
-                                    <div class="upload-mark-image-box" id="uploadMarkImageBox">
+                                    <button class="remove-mark-image-btn" id="removeMarkImageBtn" aria-label="Remove image" title="Remove image"></button>
+                                    <button aria-label="Choose point image" class="upload-mark-image-box" id="uploadMarkImageBox">
                                         <span class="upload-plus-icon" id="uploadPlusIcon">+</span>
                                         <img src="" alt="Preview" class="preview-mark-image" id="previewMarkImage">
-                                    </div>
+                                    </button>
                                     <input type="file" id="markImageInput" class="mark-image-input" accept=".png,.jpg,.jpeg,.webp">
                                 </div>
                             </div>
                             <div id="popupSecondRow" style="width: 100%; display: flex; margin-bottom: 2%;">
-                                <textarea id="titleInput" maxlength="100" placeholder="Title..." required></textarea>
+                                <textarea id="titleInput" aria-label="Point title" maxlength="100" placeholder="Title..." required></textarea>
                                 <div class="countMax" style="width: 20%; justify-self: flex-start;"><p><span id="titleInputCount">100</span>/100</p></div>
                             </div>
                             <div style="width: 100%; display: flex; align-items: center;">
-                                <textarea id="descriptionInput" maxlength="3000" rows="3" placeholder="Description..."></textarea>
+                                <textarea id="descriptionInput" aria-label="Description" maxlength="3000" rows="3" placeholder="Description..."></textarea>
                                 <div class="countMax"><span id="descriptionInputCount">3000</span>/3000</div>
                             </div>
                             <button id="addLabelBtn" type="button">Add point</button>
-                            <button id="putLabelBtn" type="button">Update point</button>                             
+                            <button id="putLabelBtn" type="button">Update point</button>
                         </div>
-                        <div id="deletePopup" class="d-popup">
+                        <div id="deletePopup" role="dialog" aria-label="Point actions" class="d-popup">
                             <button id="updateLabelBtn" type="button">Update point</button>
+                            <button id="closeActions" aria-label="Close point actions">✕</button>
                             <button id="deleteLabelBtn" type="button">Delete point</button>
                         </div>
                     </div>
-        
-        
+                    </div>
                 </div>
                 <div id="legend">
                     <div class="legend">
@@ -172,24 +190,22 @@
                 </div>
             </div>
 
-            
         </div>
     </div>
-    <div class="delete-popup-overlay" id="deletePopupOverlay">
+    <div class="delete-popup-overlay" id="deletePopupOverlay" role="dialog" aria-labelledby="deleteHeading" aria-modal="true" inert>
         <div class="delete-popup-content">
-            <h3>Are you sure?</h3>
-            <p>This action is irreversable. To confirm map removal, write word <strong>delete</strong> in form below:</p>
+            <h3 id="deleteHeading">Delete “<span id="deleteMapName"></span>”?</h3>
+            <p>This cannot be undone. Type <strong>delete</strong> to confirm.</p>
 
             <form class="delete-popup-form" id="deletePopupForm">
-                <input type="text" id="confirmInput" placeholder="Input delete" autocomplete="off">
+                <input type="text" id="confirmInput" aria-label="Type delete to confirm" placeholder="Input delete" autocomplete="off">
                 <div class="delete-popup-actions">
                     <button type="button" class="btn delete-map-btn-cancel" id="deleteMapCancelBtn">Cancel</button>
-                    <button type="submit" class="btn delete-map-btn-confirm" id="deleteMapConfirmBtn" disabled>Confirm</button>
+                    <button type="submit" class="btn delete-map-btn-confirm" id="deleteMapConfirmBtn" disabled>Delete map</button>
                 </div>
             </form>
         </div>
     </div>
-    <script src="scripts/mapImages.js"></script>
-    <script src="scripts/index.js"></script>
+    <script type="module" src="scripts/index.js"></script>
 </body>
 </html>
