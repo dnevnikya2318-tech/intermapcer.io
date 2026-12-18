@@ -30,11 +30,9 @@ const copyLinkBtn = document.getElementById('copyLinkBtn');
 
 
 let currMapId = null;
-let currMarkImage = null;
-
-let currPoint = null;
-
-let popupPoint = null;
+let mapVersion = 0;
+let mapController;
+let markerDraft = null;
 let selectedMarkerId = null;
 
 let configResponse = null;
@@ -48,24 +46,17 @@ let isDown = false;
 let startX, startY;
 let scrollLeft, scrollTop;
 
-class Point {
-    constructor(id, mapId, title, description, x, y, size, markType, imagePath, imageName) {
-        this.Id = id;
-        this.MapId = mapId;
-        this.Title = title;
-        this.Description = description;
-        this.X = x;
-        this.Y = y;
-        this.Size = size;
-        this.MarkType = markType;
-        this.ImagePath = imagePath;
-        this.ImageName = imageName;
-    }
-}
 
 document.addEventListener('DOMContentLoaded', async () => {
-    configResponse = await fetch('./config.json');
-    config = await configResponse.json();
+    try {
+        configResponse = await fetch('./config.json');
+        if (!configResponse.ok) throw new Error('Failed to load configuration');
+        config = await configResponse.json();
+    } catch (error) {
+        console.error(error);
+        window.alert('Could not load configuration. Please reload the page.');
+        return;
+    }
     apiBaseUrl = config.API_BASE_URL;
     s3BaseUrl = config.S3_BASE_URL;
     frontBaseUrl = config.FRONT_BASE_URL;
@@ -128,9 +119,15 @@ function hidePopups() {
     labelPopups.forEach(el => {
         el.style.display = 'none';
     });
-    popupPoint = null;
     selectedMarkerId = null;
-    currPoint = null;
+    markerDraft?.controller.abort();
+    markerDraft = null;
+    popup.inert = false;
+    addLabelBtn.disabled = putLabelBtn.disabled = true;
+    titleInput.value = descriptionInput.value = markImageInput.value = '';
+    titleInputCount.textContent = titleInputMaxChar;
+    descriptionInputCount.textContent = descriptionInputMaxChar;
+    displayPreview(false);
 }
 
 function positionPopup(popupElement, x, y) {
@@ -149,21 +146,21 @@ function positionPopup(popupElement, x, y) {
 }
 
 // При вызове функция создаёт на карте маркеры и соответствующие им описания
-async function createMarker(point) {
-    const id = point.Id;
+async function createMarker(point, signal) {
+    const id = point.id;
 
     const marker = document.createElement('div');
     marker.className = 'marker';
     marker.dataset.id = id;
-    marker.style.left = `${point.X}%`;
-    marker.style.top = `${point.Y}%`;
-    marker.textContent = point.MarkType;
-    marker.style.color = markerColorSelection(point.MarkType);
-    marker.style.width = `${9 + point.Size}px`;
-    marker.style.height = `${9 + point.Size}px`;
-    marker.style.fontSize = `${point.Size}px`;
+    marker.style.left = `${point.x}%`;
+    marker.style.top = `${point.y}%`;
+    marker.textContent = point.markType;
+    marker.style.color = markerColorSelection(point.markType);
+    marker.style.width = `${9 + point.size}px`;
+    marker.style.height = `${9 + point.size}px`;
+    marker.style.fontSize = `${point.size}px`;
 
-    if (point.MarkType == "⌖"){
+    if (point.markType == "⌖"){
         marker.style.fontWeight = 500;
     }
 
@@ -175,23 +172,18 @@ async function createMarker(point) {
     
     pointTitle.className = 'point-title';
     pointDescription.className = 'point-description';
-    pointTitle.textContent = `${point.Title}`;
-    pointDescription.textContent = `${point.Description}`;
+    pointTitle.textContent = `${point.title}`;
+    pointDescription.textContent = `${point.description}`;
     label.appendChild(pointTitle);
     label.appendChild(hr);
     label.appendChild(pointDescription);
-    if (point.ImageName != null)
-    {
-        const labelImg = document.createElement('img');
-        await loadImage(s3BaseUrl + point.ImageName, labelImg);
-        label.appendChild(labelImg);
-    }
+    if (point.imageName) await appendMarkerImage(label, s3BaseUrl + point.imageName, signal);
+    if (signal.aborted) return;
 
-    
     label.className = 'marker-label';
     label.dataset.id = id;
-    label.style.left = `${point.X}%`;
-    label.style.top = `${point.Y}%`;
+    label.style.left = `${point.x}%`;
+    label.style.top = `${point.y}%`;
     label.style.display = 'none';
 
     const showDeleteHandler = (e) => {
@@ -225,6 +217,7 @@ async function createMarker(point) {
         positionPopup(label, x, y);
         
     });
+
 
     markersLayer.appendChild(marker);
     markersLayer.appendChild(label);
@@ -260,206 +253,184 @@ dropArea.addEventListener('drop', async (e) => {
     }
 });
 
-async function showMap(filePath) {
-    await loadImage(filePath, fullPreview);
-
+async function showMap(filePath, id, signal) {
+    await loadImage(filePath, fullPreview, signal);
+    signal.throwIfAborted();
     mainTitle.style.display = 'none';
     dropArea.style.display = 'none';
     viewArea.style.display = 'block';
+    viewArea.inert = true;
     markersLayer.innerHTML = '';
 
-    try {
-        const response = await fetch(`${apiBaseUrl}/landmarks/map/${currMapId}`, {
-            method: 'GET',
-            headers: { 
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${token}`,
-                'bypass-tunnel-reminder': 'true',
-                'tuna-skip-browser-warning': 'true'
-            }
-        });
-        if (!response.ok) {
-            throw new Error(`Failed to load landmarks: ${response.status}`);
-        }
-        const data = await response.json();
-        data.forEach(async element => {
-            const point = new Point(
-                element.id,
-                element.mapId,
-                element.title,
-                element.description,
-                element.x,
-                element.y,
-                element.size,
-                element.markType,
-                element.imagePath,
-                element.imageName
-            );
-            await createMarker(point);
-    })} catch(error) {
-        console.log(error);
-    }
+    if (markerWrites.has(id)) await Promise.allSettled(markerWrites.get(id));
+    signal.throwIfAborted();
+    const response = await fetch(`${apiBaseUrl}/landmarks/map/${id}`, {
+        method: 'GET', headers: mapHeaders(), signal
+    });
+    if (!response.ok) throw new Error(`Failed to load landmarks: ${response.status}`);
+    const points = await response.json();
+    signal.throwIfAborted();
+    await Promise.all(points.map(point => createMarker(point, signal)));
+    if (!signal.aborted) viewArea.inert = false;
 }
 
-// Отображает название карты и уровень доступа, а также реагирует на их изменения.
-async function showTitle() {
-    const response = await fetch(`${apiBaseUrl}/maps/${currMapId}`, {
-        method: 'GET',
-        headers: { 
-            'Content-Type': 'application/json', 
-            'Authorization': `Bearer ${token}`,
-            'bypass-tunnel-reminder': 'true',
-            'tuna-skip-browser-warning': 'true'
-        }
-    });
-    const mapTitleInput = document.getElementById('mapTitleInput');
-    const mapTitleForm = document.getElementById('mapTitleForm');
-    if (!response.ok) {
-        throw new Error(`Failed to load map: ${response.status}`);
-    }
-    map = await response.json();
+const mapTitleInput = document.getElementById('mapTitleInput');
+const mapTitleForm = document.getElementById('mapTitleForm');
+const pendingUpdates = new Map();
+let activeHeader = null;
+let copyTimer;
 
-    mapTitleInput.style.visibility = 'visible';
-    mapTitleInput.value = map.title;
-    mapTitleForm.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        mapTitleInput.blur();
-        
-        try {
-            const oldResponse = await fetch(`${apiBaseUrl}/maps/${currMapId}`, {
-                method: 'GET',
-                headers: { 
-                    'Content-Type': 'application/json', 
-                    'Authorization': `Bearer ${token}`,
-                    'bypass-tunnel-reminder': 'true',
-                    'tuna-skip-browser-warning': 'true'
-                }
-            });
-            oldMap = await oldResponse.json();
-            const newResponse = await fetch(`${apiBaseUrl}/maps/${currMapId}`, {
-                method: 'PUT',
-                headers: { 
-                    'Content-Type': 'application/json', 
-                    'Authorization': `Bearer ${token}`,
-                    'bypass-tunnel-reminder': 'true',
-                    'tuna-skip-browser-warning': 'true'
-                },
-                body: JSON.stringify({ title: mapTitleInput.value, isPublic: oldMap.isPublic, imagePath: oldMap.imagePath, imageName: oldMap.imageName })
-            })
-        } catch (error) {
-            console.error("Error occured while updating maps title: ", error);
-            return;
-        }});
-
-    
-    
-    toggleAccess.style.display = 'flex';
-    if(map.isPublic) {
-        toggleAccess.classList.add('is-public');
-        copyLinkBtn.classList.add('show');
-    } else {
-        toggleAccess.classList.remove('is-public');
-        copyLinkBtn.classList.remove('show');
-    }
-
-    // Логика переключения
-    toggleAccess.addEventListener('click', async () => {
-        // Переключаем класс активности у контейнера
-        const isPublic = toggleAccess.classList.toggle('is-public');
-        
-        // Показываем или скрываем кнопку копирования
-        if (isPublic) {
-            copyLinkBtn.classList.add('show');
-            try {
-                const oldResponse = await fetch(`${apiBaseUrl}/maps/${currMapId}`, {
-                    method: 'GET',
-                    headers: { 
-                        'Content-Type': 'application/json', 
-                        'Authorization': `Bearer ${token}`,
-                        'bypass-tunnel-reminder': 'true',
-                        'tuna-skip-browser-warning': 'true'
-                     }
-                });
-                oldMap = await oldResponse.json();
-                const newResponse = await fetch(`${apiBaseUrl}/maps/${currMapId}`, {
-                    method: 'PUT',
-                    headers: { 
-                        'Content-Type': 'application/json',
-                        'Authorization': `Bearer ${token}`,
-                        'bypass-tunnel-reminder': 'true',
-                        'tuna-skip-browser-warning': 'true'
-                    },
-                    body: JSON.stringify({ title: oldMap.title, isPublic: true, imagePath: oldMap.imagePath, imageName: oldMap.imageName })
-                })
-            } catch (error) {
-                console.error("Error occured while updating maps access level: ", error);
-                return;
-            }
-        } else {
-            copyLinkBtn.classList.remove('show');
-            try {
-                const oldResponse = await fetch(`${apiBaseUrl}/maps/${currMapId}`, {
-                    method: 'GET',
-                    headers: { 
-                        'Content-Type': 'application/json',
-                        'Authorization': `Bearer ${token}`,
-                        'bypass-tunnel-reminder': 'true',
-                        'tuna-skip-browser-warning': 'true'
-                     }
-                });
-                oldMap = await oldResponse.json();
-                const newResponse = await fetch(`${apiBaseUrl}/maps/${currMapId}`, {
-                    method: 'PUT',
-                    headers: { 
-                        'Content-Type': 'application/json',
-                        'Authorization': `Bearer ${token}`,
-                        'bypass-tunnel-reminder': 'true',
-                        'tuna-skip-browser-warning': 'true'
-                    },
-                    body: JSON.stringify({ title: oldMap.title, isPublic: false, imagePath: oldMap.imagePath, imageName: oldMap.imageName })
-                })
-            } catch (error) {
-                console.error("Error occured while updating maps access level: ", error);
-                return;
-            }
-        }
-    });
-
-    // Логика копирования в буфер обмена
-    copyLinkBtn.addEventListener('click', () => {
-        const textToCopy = `${frontBaseUrl}/public/?map=${currMapId}`;
-        navigator.clipboard.writeText(textToCopy).then(() => {
-            // Визуальный отклик для пользователя при успешном копировании
-            const originalText = copyLinkBtn.textContent;
-            copyLinkBtn.textContent = 'Copied!';
-            setTimeout(() => {
-                copyLinkBtn.textContent = originalText;
-            }, 1500);
-        }).catch(err => {
-            console.error('Error: ', err);
-        });
-    });
-    
-}
-function hideTitle() {
+function clearHeader() {
+    activeHeader = null;
+    mapTitleInput.disabled = false;
+    toggleAccess.setAttribute('aria-disabled', 'false');
     mapTitleInput.style.visibility = 'hidden';
     mapTitleInput.value = '';
+    toggleAccess.style.display = 'none';
+    copyLinkBtn.classList.remove('show');
+    clearTimeout(copyTimer);
+    copyLinkBtn.textContent = 'Copy link';
 }
+
+function renderAccess(isPublic) {
+    toggleAccess.classList.toggle('is-public', isPublic);
+    copyLinkBtn.classList.toggle('show', isPublic);
+}
+
+async function readMap(id, signal) {
+    const response = await fetch(`${apiBaseUrl}/maps/${id}`, {
+        method: 'GET', signal,
+        headers: mapHeaders()
+    });
+    if (!response.ok) throw new Error(`Failed to load map: ${response.status}`);
+    return response.json();
+}
+
+function mapHeaders() {
+    return {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`,
+        'bypass-tunnel-reminder': 'true',
+        'tuna-skip-browser-warning': 'true'
+    };
+}
+
+async function openMap(id, filePath) {
+    clearHeader();
+    hidePopups();
+    viewArea.style.display = 'none';
+    currMapId = id;
+    mapController?.abort();
+    mapController = new AbortController();
+    mapVersion++;
+    const { signal } = mapController;
+    try {
+        await showMap(filePath, id, signal);
+        await loadHeader(id, signal);
+    } catch (error) {
+        if (signal.aborted) return;
+        resetMap();
+        throw error;
+    }
+}
+
+async function loadHeader(id, signal) {
+    if (signal.aborted) return;
+    // Reopening a map must show the result of its last pending save.
+    if (pendingUpdates.has(id)) await pendingUpdates.get(id);
+    if (signal.aborted) return;
+    const map = await readMap(id, signal);
+    if (signal.aborted) return;
+    activeHeader = { id, title: map.title, isPublic: map.isPublic };
+    mapTitleInput.value = map.title;
+    mapTitleInput.style.visibility = 'visible';
+    toggleAccess.style.display = 'flex';
+    renderAccess(map.isPublic);
+}
+
+async function saveMap(header, changes) {
+    const { id } = header;
+    try {
+        // PUT replaces all fields. Keep the latest server values for untouched fields.
+        const { title, isPublic, imagePath, imageName } = await readMap(id);
+        const data = { title, isPublic, imagePath, imageName, ...changes };
+        const response = await fetch(`${apiBaseUrl}/maps/${id}`, {
+            method: 'PUT',
+            headers: mapHeaders(),
+            body: JSON.stringify(data)
+        });
+        if (!response.ok) throw new Error(`Failed to save map: ${response.status}`);
+        if (header !== activeHeader) return;
+        header.title = data.title;
+        header.isPublic = data.isPublic;
+        renderAccess(data.isPublic);
+    } catch (error) {
+        console.error(error);
+        if (header === activeHeader) {
+            if ('title' in changes) mapTitleInput.value = header.title;
+            window.alert('Could not save the map. Please try again.');
+        }
+    }
+}
+
+async function updateHeader(changes) {
+    const header = activeHeader;
+    if (!header || pendingUpdates.has(header.id)) return;
+    mapTitleInput.disabled = true;
+    toggleAccess.setAttribute('aria-disabled', 'true');
+    const update = saveMap(header, changes);
+    pendingUpdates.set(header.id, update);
+    try {
+        await update;
+    } finally {
+        pendingUpdates.delete(header.id);
+        if (header === activeHeader) {
+            mapTitleInput.disabled = false;
+            toggleAccess.setAttribute('aria-disabled', 'false');
+        }
+    }
+}
+
+mapTitleForm.addEventListener('submit', event => {
+    event.preventDefault();
+    mapTitleInput.blur();
+    updateHeader({ title: mapTitleInput.value });
+});
+
+toggleAccess.addEventListener('click', () => {
+    if (activeHeader) updateHeader({ isPublic: !activeHeader.isPublic });
+});
+
+copyLinkBtn.addEventListener('click', async () => {
+    const header = activeHeader;
+    if (!header?.isPublic) return;
+    try {
+        await navigator.clipboard.writeText(`${frontBaseUrl}/public/?map=${header.id}`);
+        if (header !== activeHeader) return;
+        clearTimeout(copyTimer);
+        copyLinkBtn.textContent = 'Copied!';
+        copyTimer = setTimeout(() => { copyLinkBtn.textContent = 'Copy link'; }, 1500);
+    } catch (error) {
+        console.error(error);
+    }
+});
+
 function resetMap() {
     fileInput.value = ''; // Очищаем выбранный файл в инпуте
-    fullPreview.src = ''; // Очищаем превью
+    mapController?.abort();
+    fullPreview.removeAttribute('src');
     markersLayer.innerHTML = '';
     currMapId = null;
+    mapVersion++;
     hidePopups();
-    hideTitle();
+    clearHeader();
     
     // Переключаем видимость обратно
     viewArea.style.display = 'none';
     mainTitle.style.display = 'block';
     dropArea.style.display = 'flex';
-    toggleAccess.style.display = 'none';
-    copyLinkBtn.classList.remove('show');
 }
+
 // Возврат к загрузке при клике на "Отмена"
 resetBtn.addEventListener('click', () => resetMap());
 
@@ -471,12 +442,8 @@ fullPreview.addEventListener('contextmenu', (e) => {
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
 
-    popupPoint = { x, y };
-
+    beginDraft({ x: x / rect.width * 100, y: y / rect.height * 100 });
     popup.classList.add('show');
-
-    addLabelBtn.style.display = 'block';
-    putLabelBtn.style.display = 'none';
 
     positionPopup(popup, x, y);
 });
@@ -486,97 +453,89 @@ fullPreview.addEventListener('click', (e) => {
     hidePopups();
 });
 
-addLabelBtn.addEventListener('click', async () => {
-    if (!popupPoint) return;
+addLabelBtn.addEventListener('click', () => saveMarker(false));
+putLabelBtn.addEventListener('click', () => saveMarker(true));
 
-    let markImageName = null;
-    let markImagePath = null;
-    const rect = imageWrapper.getBoundingClientRect();
-    if (currMarkImage != null)
-    {
-        const imageUploadResponse = await uploadMarkImage(currMarkImage);
-        if (!imageUploadResponse) return;
-        markImageName = imageUploadResponse.imageName;
-        markImagePath = imageUploadResponse.imageUrl;
-        removeMarkImage();
-    }
+function removeMarker(id) {
+    document.querySelectorAll(`[data-id="${id}"]`).forEach(node => node.remove());
+}
 
+// A reopened map must wait for writes already sent to the server.
+const markerWrites = new Map();
+const busyMarkers = new Set();
+async function writeMarker(mapId, path, method, data) {
+    const writes = markerWrites.get(mapId) ?? new Set();
+    markerWrites.set(mapId, writes);
+    const request = fetch(`${apiBaseUrl}/landmarks${path}`, {
+        method, headers: mapHeaders(), body: JSON.stringify(data)
+    });
+    writes.add(request);
     try {
-        const response = await fetch(`${apiBaseUrl}/landmarks`, {
-            method: 'POST',
-            headers: { 
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${token}`,
-                'bypass-tunnel-reminder': 'true',
-                'tuna-skip-browser-warning': 'true'
-            },
-            body: JSON.stringify({ 
-                mapId: currMapId, 
-                title: titleInput.value, 
-                description: descriptionInput.value, 
-                x: popupPoint.x / rect.width * 100,
-                y: popupPoint.y / rect.height * 100,
-                size: parseInt(sizeResult.textContent, 10),
-                markType: sizePreview.textContent,
-                imagePath: markImagePath, 
-                imageName: markImageName })
-        });
-        if (!response.ok) {
-            throw new Error('Unexpected error.');
-        }
-        markId = await response.json();
-
-        const point = new Point(
-            markId,
-            currMapId, 
-            titleInput.value, 
-            descriptionInput.value, 
-            popupPoint.x / rect.width * 100, 
-            popupPoint.y / rect.height * 100, 
-            parseInt(sizeResult.textContent, 10), 
-            sizePreview.textContent,
-            markImagePath,
-            markImageName
-        );
-
-        await createMarker(point);
-
-        titleInput.value = '';
-        descriptionInput.value = '';
-        titleInputCount.textContent = titleInputMaxChar;
-        descriptionInputCount.textContent = descriptionInputMaxChar;
-
-        hidePopups();
-    } catch (error) {
-        console.error(error);
+        const response = await request;
+        if (!response.ok) throw new Error(`Marker ${method} failed: ${response.status}`);
+        if (method !== 'DELETE') return await response.json();
+    } finally {
+        writes.delete(request);
+        if (!writes.size) markerWrites.delete(mapId);
     }
+}
 
-
-    
-    
-});
+async function saveMarker(editing) {
+    const draft = markerDraft;
+    if (!draft || draft.busy || Boolean(draft.id) !== editing) return;
+    if (editing && busyMarkers.has(draft.id)) return;
+    const signal = mapController.signal;
+    const data = {
+        mapId: currMapId, x: draft.x, y: draft.y,
+        title: titleInput.value, description: descriptionInput.value,
+        size: Number(sizeResult.textContent), markType: sizePreview.textContent,
+        imageName: draft.imageName, imagePath: draft.imagePath
+    };
+    setDraftBusy(true);
+    if (editing) busyMarkers.add(draft.id);
+    try {
+        if (draft.file) {
+            const upload = await s3Response(draft.file, draft.controller.signal);
+            if (draft !== markerDraft) return;
+            // Keep the uploaded reference on retry, even if the subsequent PUT fails.
+            draft.file = null;
+            data.imageName = draft.imageName = upload.imageName;
+            data.imagePath = draft.imagePath = upload.imageUrl;
+        }
+        const id = await writeMarker(data.mapId, editing ? '/' + draft.id : '', editing ? 'PUT' : 'POST', data);
+        if (signal.aborted) return;
+        if (editing) removeMarker(draft.id);
+        await createMarker({ ...data, id }, signal);
+        if (draft === markerDraft) hidePopups();
+    } catch (error) {
+        if (signal.aborted) return;
+        console.error(error);
+        if (draft.file && draft !== markerDraft) return;
+        window.alert(draft.file ? error.message : 'Could not save the point. Please try again.');
+    } finally {
+        if (editing) busyMarkers.delete(draft.id);
+        if (draft === markerDraft) setDraftBusy(false);
+    }
+}
 
 deleteLabelBtn.addEventListener('click', async () => {
-    if (!selectedMarkerId) return;
+    const id = selectedMarkerId;
+    if (!id || busyMarkers.has(id)) return;
+    const signal = mapController.signal;
+    busyMarkers.add(id);
     try {
-        const response = await fetch(`${apiBaseUrl}/landmarks/${selectedMarkerId}`, {
-            method: 'DELETE',
-            headers: { 
-                'Authorization': `Bearer ${token}`,
-                'bypass-tunnel-reminder': 'true',
-                'tuna-skip-browser-warning': 'true'
-            }})
+        await writeMarker(currMapId, '/' + id, 'DELETE');
+        if (signal.aborted) return;
+        removeMarker(id);
+        if (selectedMarkerId === id) hidePopups();
     } catch (error) {
+        if (signal.aborted) return;
         console.error(error);
-        return;
+        window.alert('Could not delete the point. Please try again.');
+    } finally {
+        busyMarkers.delete(id);
     }
-    
-    document.querySelectorAll(`[data-id="${selectedMarkerId}"]`).forEach(el => el.remove());
-
-    hidePopups();
 });
-
-
 
 const getUserId = (token) => {
     try {
@@ -606,7 +565,7 @@ function imageValidationError(file) {
     return '';
 }
 
-const s3Response = async (fileObject) => {
+const s3Response = async (fileObject, signal) => {
     const validationError = imageValidationError(fileObject);
     if (validationError) throw new Error(validationError);
 
@@ -623,7 +582,7 @@ const s3Response = async (fileObject) => {
                     'bypass-tunnel-reminder': 'true',
                     'tuna-skip-browser-warning': 'true'
                 },
-            body: formData
+            body: formData, signal
         });
 
     } catch {
@@ -638,15 +597,6 @@ const s3Response = async (fileObject) => {
         return await response.json();
     } catch {
         throw new Error('Image upload failed. Try again.');
-    }
-}
-
-async function uploadMarkImage(file) {
-    try {
-        return await s3Response(file);
-    } catch (error) {
-        alert(error.message);
-        return null;
     }
 }
 
@@ -698,29 +648,43 @@ async function loadMapsList(userId) {
             // Add Title item
             const div = document.createElement('div');
             div.textContent = element.title;
-            div.Id = element.id;
             div.addEventListener('click', async () => {
-                currMapId = div.Id;
-                await showMap(s3BaseUrl + element.imageName);
-                await showTitle();
+                try {
+                    await openMap(element.id, s3BaseUrl + element.imageName);
+                } catch (error) {
+                    console.error(error);
+                    window.alert('Could not load the map. Please try again.');
+                }
             });
             sidebarContent.append(div);
             // Add Delete Button item
             const delButton = document.createElement('button');
             delButton.textContent = '🗑';
-            delButton.addEventListener('click', () => deleteMap(element.id, element.imageName));
+            delButton.addEventListener('click', () => deleteMap(element.id));
             sidebarContent.append(delButton);
         });
 
     } catch (error) {
-        console.error("Failed to load maps: ", error);
+        console.error('Failed to load maps', error);
+        sidebarContent.textContent = 'Could not load your maps. Reopen the menu to retry.';
     }
     
 }
 
 async function uploadMap(file) {
+    if (dropArea.inert) return;
+    dropArea.inert = true;
+    const version = mapVersion;
+    try {
+        await createMapFromFile(file, version);
+    } finally {
+        dropArea.inert = false;
+    }
+}
+
+async function createMapFromFile(file, version) {
     mapUploadError.textContent = '';
-    let s3Data;
+    let s3Data, id;
     try {
         s3Data = await s3Response(file);
     } catch (error) {
@@ -742,7 +706,7 @@ async function uploadMap(file) {
         if (!response.ok) {
             throw new Error('Unexpected error.');
         }
-        currMapId = await response.json();
+        id = await response.json();
     } catch (error) {
         mapUploadError.textContent = 'Could not create the map. Try again.';
         console.error(error);
@@ -750,8 +714,7 @@ async function uploadMap(file) {
     }
 
     try {
-        await showMap(s3BaseUrl + s3Data.imageName);
-        await showTitle();
+        if (version === mapVersion) await openMap(id, s3BaseUrl + s3Data.imageName);
     } catch (error) {
         mapUploadError.textContent = 'The map was created, but its preview could not be loaded.';
         console.error(error);
@@ -762,59 +725,61 @@ overlay.addEventListener('click', closeMenu);
 
 
 // Map delete popup logic
-async function deleteMap(id, imageName) {
-    const popupOverlay = document.getElementById('deletePopupOverlay');
-    const cancelBtn = document.getElementById('deleteMapCancelBtn');
-    const confirmInput = document.getElementById('confirmInput');
-    const confirmBtn = document.getElementById('deleteMapConfirmBtn');
-    const deleteForm = document.getElementById('deletePopupForm');
+const popupOverlay = document.getElementById('deletePopupOverlay');
+const cancelBtn = document.getElementById('deleteMapCancelBtn');
+const confirmInput = document.getElementById('confirmInput');
+const confirmBtn = document.getElementById('deleteMapConfirmBtn');
+const deleteForm = document.getElementById('deletePopupForm');
+let pendingDeleteMapId = null;
+let deleting = false;
 
+function deleteMap(id) {
+    if (deleting) return;
     closeMenu();
-
+    pendingDeleteMapId = id;
     popupOverlay.classList.add('active');
     confirmInput.focus();
-
-    function closePopup() {
-        popupOverlay.classList.remove('active');
-        deleteForm.reset();
-        confirmBtn.disabled = true;
-    }
-
-    cancelBtn.addEventListener('click', closePopup);
-
-    popupOverlay.addEventListener('click', (e) => {
-        if (e.target === popupOverlay) {
-            closePopup();
-        }
-    });
-
-    confirmInput.addEventListener('input', (e) => {
-        if (e.target.value.trim() === 'delete') {
-            confirmBtn.disabled = false;
-        } else {
-            confirmBtn.disabled = true;
-        }
-    });
-
-    deleteForm.addEventListener('submit', async (e) => {
-        e.preventDefault();
-
-        if (confirmInput.value.trim() === 'delete') {
-            confirmBtn.disabled = true;
-            await fetch(`${apiBaseUrl}/maps/${id}`, {
-                method: 'DELETE',
-                headers: {
-                    'Authorization': `Bearer ${token}`,
-                    'bypass-tunnel-reminder': 'true',
-                    'tuna-skip-browser-warning': 'true'
-                } 
-            });
-            resetMap();
-            closePopup();
-        }
-    })
-
 }
+
+function closeDeletePopup() {
+    if (deleting) return;
+    pendingDeleteMapId = null;
+    popupOverlay.classList.remove('active');
+    deleteForm.reset();
+    confirmBtn.disabled = true;
+}
+
+cancelBtn.addEventListener('click', closeDeletePopup);
+popupOverlay.addEventListener('click', event => {
+    if (event.target === popupOverlay) closeDeletePopup();
+});
+confirmInput.addEventListener('input', () => {
+    confirmBtn.disabled = deleting || confirmInput.value.trim() !== 'delete';
+});
+
+deleteForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const id = pendingDeleteMapId;
+    if (!id || deleting || confirmInput.value.trim() !== 'delete') return;
+    deleting = true;
+    confirmInput.disabled = cancelBtn.disabled = confirmBtn.disabled = true;
+    try {
+        const response = await fetch(`${apiBaseUrl}/maps/${id}`, {
+            method: 'DELETE',
+            headers: mapHeaders()
+        });
+        if (!response.ok) throw new Error(`Failed to delete map: ${response.status}`);
+        if (currMapId === id) resetMap();
+    } catch (error) {
+        console.error(error);
+        window.alert('Could not delete the map. Please try again.');
+    } finally {
+        deleting = false;
+        confirmInput.disabled = cancelBtn.disabled = false;
+        closeDeletePopup();
+    }
+});
+
 
 // Mark change logic
 const sizeIncrement = document.getElementById("sizeIncrement");
@@ -859,62 +824,63 @@ const previewMarkImage = document.getElementById('previewMarkImage');
 const uploadPlusIcon = document.getElementById('uploadPlusIcon');
 const removeMarkImageBtn = document.getElementById('removeMarkImageBtn');
 
-// Box click opens file explorer
-uploadMarkImageBox.addEventListener('click', () => {
-    if (markImageInput.files.length === 0) {
-        markImageInput.click();
-    }
-});
-
-markImageInput.addEventListener('change', (e) => {
-    const file = e.target.files[0];
-
-    if (file) {
-        const validationError = imageValidationError(file);
-        if (validationError) {
-            markImageInput.value = '';
-            alert(validationError);
-            return;
-        }
-
-        const reader = new FileReader();
-        
-        reader.onload = function(e) {
-            previewMarkImage.src = e.target.result;
-            previewMarkImage.style.display = 'block';
-            uploadPlusIcon.style.display = 'none';
-            removeMarkImageBtn.style.display = 'flex';
-            uploadMarkImageBox.style.borderStyle = 'solid';
-        }
-
-        reader.readAsDataURL(file);
-
-        currMarkImage = file;
-    }
-});
-
-// 3. Image removal logic
-removeMarkImageBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-
-    markImageInput.value = '';
-    previewMarkImage.src = '';
-    previewMarkImage.style.display = 'none';
-    uploadPlusIcon.style.display = 'block';
-    removeMarkImageBtn.style.display = 'none';
-    uploadMarkImageBox.style.borderStyle = 'dashed';
-    currMarkImage = null;
-});
-
-function removeMarkImage() {
-    markImageInput.value = '';
-    previewMarkImage.src = '';
-    previewMarkImage.style.display = 'none';
-    uploadPlusIcon.style.display = 'block';
-    removeMarkImageBtn.style.display = 'none';
-    uploadMarkImageBox.style.borderStyle = 'dashed';
-    currMarkImage = null;
+function setDraftBusy(busy) {
+    markerDraft.busy = busy;
+    popup.inert = busy;
+    addLabelBtn.disabled = busy || Boolean(markerDraft.id);
+    putLabelBtn.disabled = busy || !markerDraft.id;
 }
+
+function beginDraft(data) {
+    markerDraft = { imageName: null, imagePath: null, ...data, controller: new AbortController() };
+    addLabelBtn.style.display = data.id ? 'none' : 'block';
+    putLabelBtn.style.display = data.id ? 'block' : 'none';
+    setDraftBusy(Boolean(data.id));
+    return markerDraft;
+}
+
+function displayPreview(visible, attached = visible) {
+    if (!visible) previewMarkImage.removeAttribute('src');
+    previewMarkImage.style.display = visible ? 'block' : 'none';
+    uploadPlusIcon.style.display = attached ? 'none' : 'block';
+    removeMarkImageBtn.style.display = attached ? 'flex' : 'none';
+    uploadMarkImageBox.style.borderStyle = attached ? 'solid' : 'dashed';
+    uploadMarkImageBox.title = attached && !visible ? 'Image unavailable' : '';
+}
+
+uploadMarkImageBox.addEventListener('click', () => {
+    if (markerDraft && !markerDraft.busy) markImageInput.click();
+});
+
+markImageInput.addEventListener('change', async () => {
+    const file = markImageInput.files[0];
+    const draft = markerDraft;
+    if (!file || !draft || draft.busy) return;
+    markImageInput.value = '';
+    const error = imageValidationError(file);
+    if (error) return window.alert(error);
+    setDraftBusy(true);
+    try {
+        await displayBlob(file, previewMarkImage);
+        if (draft !== markerDraft) return;
+        draft.file = file;
+        displayPreview(true);
+    } catch {
+        if (draft !== markerDraft) return;
+        displayPreview(false, Boolean(draft.imageName || draft.file));
+        window.alert('Could not display this image.');
+    } finally {
+        if (draft === markerDraft) setDraftBusy(false);
+    }
+});
+
+removeMarkImageBtn.addEventListener('click', event => {
+    event.stopPropagation();
+    if (!markerDraft || markerDraft.busy) return;
+    markerDraft.file = null;
+    markerDraft.imagePath = markerDraft.imageName = null;
+    displayPreview(false);
+});
 
 const markerColorSelection = (markType) => {
     let rgb = null;
@@ -1007,153 +973,55 @@ markType10.addEventListener('click', () => {
     sizePreview.style.color = markerColorSelection(sizePreview.textContent);
 })
 
-updateLabelBtn.addEventListener('click', async (e) => {
-    e.preventDefault();
-    const markId = selectedMarkerId;
+updateLabelBtn.addEventListener('click', async event => {
+    event.preventDefault();
+    const id = selectedMarkerId;
+    if (!id || busyMarkers.has(id)) return;
     hidePopups();
-    removeMarkImage();
-
+    const draft = beginDraft({ id });
+    const { signal } = draft.controller;
     const rect = imageWrapper.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-
-    popupPoint = { x, y };
-
     popup.classList.add('show');
-
-    addLabelBtn.style.display = 'none';
-    putLabelBtn.style.display = 'block';
-
-    positionPopup(popup, x, y);
-
+    positionPopup(popup, event.clientX - rect.left, event.clientY - rect.top);
     try {
-        const response = await fetch(`${apiBaseUrl}/landmarks/${markId}`, {
-            method: 'GET',
-            headers: { 
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${token}`,
-                'bypass-tunnel-reminder': 'true',
-                'tuna-skip-browser-warning': 'true'
-         }
+        const response = await fetch(`${apiBaseUrl}/landmarks/${id}`, {
+            method: 'GET', headers: mapHeaders(), signal
         });
-        const data = await response.json();
-        
-        currPoint = new Point(
-            data.id,
-            data.mapId,
-            data.title,
-            data.description,
-            data.x,
-            data.y,
-            data.size,
-            data.markType,
-            data.imagePath,
-            data.imageName
-        );
-
-        titleInput.value = currPoint.Title;
-        descriptionInput.value = currPoint.Description;
-        sizePreview.textContent = currPoint.MarkType;
-        sizeResult.textContent = currPoint.Size;
-        sizePreview.style.width = currPoint.Size + 9 + 'px';
-        sizePreview.style.height = currPoint.Size + 9 + 'px';
-        sizePreview.style.fontSize = currPoint.Size + 'px';
-        sizePreview.style.color = markerColorSelection(currPoint.MarkType);
-        if (currPoint.ImagePath != null) {
-            await loadImage(s3BaseUrl + currPoint.ImageName, previewMarkImage);
-            previewMarkImage.style.display = 'block';
-            uploadPlusIcon.style.display = 'none';
-            removeMarkImageBtn.style.display = 'flex';
-            uploadMarkImageBox.style.borderStyle = 'solid';
+        if (!response.ok) throw new Error(`Failed to load point: ${response.status}`);
+        const point = await response.json();
+        if (signal.aborted) return;
+        if (point.id !== id || point.mapId !== currMapId) throw new Error('Unexpected point');
+        draft.x = point.x;
+        draft.y = point.y;
+        draft.imageName = point.imageName ?? null;
+        draft.imagePath = point.imagePath ?? null;
+        titleInput.value = point.title;
+        descriptionInput.value = point.description ?? '';
+        titleInputCount.textContent = titleInputMaxChar - titleInput.value.length;
+        descriptionInputCount.textContent = descriptionInputMaxChar - descriptionInput.value.length;
+        sizePreview.textContent = point.markType;
+        sizeResult.textContent = point.size;
+        sizePreview.style.width = sizePreview.style.height = point.size + 9 + 'px';
+        sizePreview.style.fontSize = point.size + 'px';
+        sizePreview.style.color = markerColorSelection(point.markType);
+        if (draft.imageName) {
+            try {
+                await loadImage(s3BaseUrl + draft.imageName, previewMarkImage, signal);
+                if (!signal.aborted) displayPreview(true);
+            } catch (error) {
+                if (signal.aborted) return;
+                displayPreview(false, true);
+                console.warn('Point preview unavailable', error);
+            }
         }
-    } catch(error) {
-        console.log(error);
-    }
-})
-
-putLabelBtn.addEventListener('click', async () => {
-
-    let markImageName = null;
-    let markImagePath = null;
-    if (uploadPlusIcon.style.display == 'none'){
-        markImageName = currPoint.ImageName;
-        markImagePath = currPoint.ImagePath;
-    }
-    if (currMarkImage) {
-        const imageUploadResponse = await uploadMarkImage(currMarkImage);
-        if (!imageUploadResponse) return;
-        markImageName = imageUploadResponse.imageName;
-        markImagePath = imageUploadResponse.imageUrl;
-        removeMarkImage();
-    }
-
-    try {
-        const response = await fetch(`${apiBaseUrl}/landmarks/${currPoint.Id}`, {
-            method: 'PUT',
-            headers: { 
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${token}`,
-                'bypass-tunnel-reminder': 'true',
-                'tuna-skip-browser-warning': 'true'
-            },
-            body: JSON.stringify({ 
-                mapId: currPoint.MapId, 
-                title: titleInput.value, 
-                description: descriptionInput.value, 
-                x: currPoint.X,
-                y: currPoint.Y,
-                size: parseInt(sizeResult.textContent, 10),
-                markType: sizePreview.textContent,
-                imagePath: markImagePath, 
-                imageName: markImageName })
-        });
-        if (!response.ok) {
-            throw new Error('Unexpected error.');
-        }
-        markId = await response.json();
-
-        document.querySelectorAll(`[data-id="${markId}"]`).forEach(el => el.remove());
-
-        const point = new Point(
-            markId,
-            currMapId, 
-            titleInput.value, 
-            descriptionInput.value, 
-            currPoint.X, 
-            currPoint.Y, 
-            parseInt(sizeResult.textContent, 10), 
-            sizePreview.textContent,
-            markImagePath,
-            markImageName
-        );
-
-        await createMarker(point);
-
-        titleInput.value = '';
-        descriptionInput.value = '';
-        removeMarkImage();
-
-        hidePopups();
+        if (!signal.aborted) setDraftBusy(false);
     } catch (error) {
+        if (signal.aborted) return;
+        hidePopups();
         console.error(error);
+        window.alert('Could not load the point. Please try again.');
     }
-})
-
-async function loadImage(imageUrl, imgElementId) {
-    const response = await fetch(imageUrl, {
-        method: 'GET',
-        headers: {
-            'bypass-tunnel-reminder': 'true'
-        }
-    });
-
-    if (!response.ok) throw new Error('Download error');
-
-    const blob = await response.blob();
-    const objectURL = URL.createObjectURL(blob);
-
-    imgElementId.src = objectURL;
-}
+});
 
 fullPreview.addEventListener('mousedown', (e) => {
     e.preventDefault();

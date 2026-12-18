@@ -13,20 +13,6 @@ let isDown = false;
 let startX, startY;
 let scrollLeft, scrollTop;
 
-class Point {
-    constructor(id, mapId, title, description, x, y, size, markType, imagePath, imageName) {
-        this.Id = id;
-        this.MapId = mapId;
-        this.Title = title;
-        this.Description = description;
-        this.X = x;
-        this.Y = y;
-        this.Size = size;
-        this.MarkType = markType;
-        this.ImagePath = imagePath;
-        this.ImageName = imageName;
-    }
-}
 
 document.addEventListener('DOMContentLoaded', async () => {
     const urlParams = new URLSearchParams(window.location.search);
@@ -115,56 +101,34 @@ function positionPopup(popupElement, x, y) {
 
 async function showMap(filePath) {
     await loadImage(filePath, fullPreview);
-
     markersLayer.innerHTML = '';
-
-    try {
-        const response = await fetch(`${apiBaseUrl}/landmarks/map/${currMapId}`, {
-            method: 'GET',
-            headers: { 
-                'Content-Type': 'application/json',
-                'bypass-tunnel-reminder': 'true',
-                'tuna-skip-browser-warning': 'true'
-            }
-        });
-        const data = await response.json();
-
-        await Promise.all(data.map(async (element) => {
-            const point = new Point(
-                element.id,
-                element.mapId,
-                element.title,
-                element.description,
-                element.x,
-                element.y,
-                element.size,
-                element.markType,
-                element.imagePath,
-                element.imageName
-            );
-            await createMarker(point);
-        }))
-    } catch(error) {
-        throw error;
-    }
+    const response = await fetch(`${apiBaseUrl}/landmarks/map/${currMapId}`, {
+        method: 'GET',
+        headers: {
+            'bypass-tunnel-reminder': 'true',
+            'tuna-skip-browser-warning': 'true'
+        }
+    });
+    if (!response.ok) throw new Error(`Failed to load landmarks: ${response.status}`);
+    const points = await response.json();
+    await Promise.all(points.map(createMarker));
 }
 
-// При вызове функция создаёт на карте маркеры и соответствующие им описания
 async function createMarker(point) {
-    const id = point.Id;
+    const id = point.id;
 
     const marker = document.createElement('div');
     marker.className = 'marker';
     marker.dataset.id = id;
-    marker.style.left = `${point.X}%`;
-    marker.style.top = `${point.Y}%`;
-    marker.textContent = point.MarkType;
-    marker.style.color = markerColorSelection(point.MarkType);
-    marker.style.width = `${9 + point.Size}px`;
-    marker.style.height = `${9 + point.Size}px`;
-    marker.style.fontSize = `${point.Size}px`;
+    marker.style.left = `${point.x}%`;
+    marker.style.top = `${point.y}%`;
+    marker.textContent = point.markType;
+    marker.style.color = markerColorSelection(point.markType);
+    marker.style.width = `${9 + point.size}px`;
+    marker.style.height = `${9 + point.size}px`;
+    marker.style.fontSize = `${point.size}px`;
 
-    if (point.MarkType == "⌖"){
+    if (point.markType == "⌖"){
         marker.style.fontWeight = 500;
     }
 
@@ -176,23 +140,17 @@ async function createMarker(point) {
     
     pointTitle.className = 'point-title';
     pointDescription.className = 'point-description';
-    pointTitle.textContent = `${point.Title}`;
-    pointDescription.textContent = `${point.Description}`;
+    pointTitle.textContent = `${point.title}`;
+    pointDescription.textContent = `${point.description}`;
     label.appendChild(pointTitle);
     label.appendChild(hr);
     label.appendChild(pointDescription);
-    if (point.ImagePath != null)
-    {
-        const labelImg = document.createElement('img');
-        await loadImage(s3BaseUrl + point.ImageName, labelImg);
-        label.appendChild(labelImg);
-    }
+    if (point.imageName) await appendMarkerImage(label, s3BaseUrl + point.imageName);
 
-    
     label.className = 'marker-label';
     label.dataset.id = id;
-    label.style.left = `${point.X}%`;
-    label.style.top = `${point.Y}%`;
+    label.style.left = `${point.x}%`;
+    label.style.top = `${point.y}%`;
     label.style.display = 'none';
 
     // Показывает данные точки при нажатии на неё
@@ -258,21 +216,6 @@ const markerColorSelection = (markType) => {
     return rgb;
 }
 
-async function loadImage(imageUrl, imgElementId) {
-    const response = await fetch(imageUrl, {
-        method: 'GET',
-        headers: {
-            'bypass-tunnel-reminder': 'true'
-        }
-    });
-
-    if (!response.ok) throw new Error('Download error');
-
-    const blob = await response.blob();
-    const objectURL = URL.createObjectURL(blob);
-
-    imgElementId.src = objectURL;
-}
 
 fullPreview.addEventListener('mousedown', (e) => {
     e.preventDefault();
